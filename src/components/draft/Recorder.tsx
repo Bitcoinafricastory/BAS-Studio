@@ -1,7 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Circle, Loader2, Pause, Play, Square, FolderOpen } from "lucide-react";
+import { Circle, Download, Loader2, Pause, Play, Square, FolderOpen } from "lucide-react";
+import {
+  addPiece,
+  downloadBlob,
+  listRecordings,
+  loadRecording,
+  markDownloaded,
+  recordingFilename,
+  removeRecording,
+  startRecording,
+  type StoredRecording,
+} from "@/lib/recording-store";
 
 interface Saved {
   id: string;
@@ -34,24 +45,56 @@ export default function Recorder({
   const [previewUrl, setPreviewUrl] = useState("");
   const [folder, setFolder] = useState("");
   const [saved, setSaved] = useState<Saved[]>([]);
+  // null until the server says. false on the hosted Studio, which can't save or transcribe recordings.
+  const [local, setLocal] = useState<boolean | null>(null);
+  // The file name the finished recording was saved under, shown under the player.
+  const [savedAs, setSavedAs] = useState("");
+  // Recordings left in the browser by a refresh, crash or closed tab.
+  const [leftovers, setLeftovers] = useState<StoredRecording[]>([]);
 
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const streams = useRef<MediaStream[]>([]);
   const ctx = useRef<AudioContext | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const current = useRef<{ id: string; title: string; startedAt: number; mime: string } | null>(null);
+  const pieceCount = useRef(0);
+  const secondsRef = useRef(0);
+  secondsRef.current = seconds;
 
   const loadSaved = useCallback(async () => {
     try {
       const res = await fetch("/api/meetings");
       const data = await res.json();
-      if (res.ok) setSaved(data.meetings);
+      if (res.ok) {
+        setSaved(data.meetings);
+        setLocal(data.local !== false);
+      }
     } catch {}
+  }, []);
+
+  const loadLeftovers = useCallback(async () => {
+    try {
+      const all = await listRecordings();
+      setLeftovers(all.filter((r) => r.id !== current.current?.id));
+    } catch {} // private windows can block browser storage; recording still works without it
   }, []);
 
   useEffect(() => {
     loadSaved();
-  }, [loadSaved]);
+    loadLeftovers();
+  }, [loadSaved, loadLeftovers]);
+
+  // Ask before leaving the page while a recording is running.
+  useEffect(() => {
+    if (phase !== "recording" && phase !== "paused") return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [phase]);
 
   const releaseDevices = useCallback(() => {
     streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
@@ -93,20 +136,45 @@ export default function Recorder({
       }
 
       const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
-      const rec = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+      // 32 kbps is plenty for speech: an hour is about 14 MB instead of about 55 MB.
+      const rec = new MediaRecorder(recordStream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32_000 });
+      const session = {
+        id: `rec-${Date.now()}`,
+        title: title.trim(),
+        startedAt: Date.now(),
+        mime: rec.mimeType || mime || "audio/webm",
+      };
+      current.current = session;
+      pieceCount.current = 0;
+      // Clear out earlier recordings that were already saved to the computer.
+      try {
+        for (const r of await listRecordings()) if (r.downloaded) await removeRecording(r.id);
+        await startRecording(session);
+      } catch {}
+      loadLeftovers();
       chunks.current = [];
-      rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
+      rec.ondataavailable = (e) => {
+        if (!e.data.size) return;
+        chunks.current.push(e.data);
+        addPiece(session.id, pieceCount.current++, e.data, secondsRef.current).catch(() => {});
+      };
       rec.onstop = () => {
-        const b = new Blob(chunks.current, { type: rec.mimeType || "audio/webm" });
+        const b = new Blob(chunks.current, { type: session.mime });
         setBlob(b);
         setPreviewUrl(URL.createObjectURL(b));
         setPhase("recorded");
         releaseDevices();
+        // Save it to the computer straight away, so it's safe whatever happens next.
+        const name = recordingFilename(session.title, session.startedAt, session.mime);
+        downloadBlob(b, name);
+        setSavedAs(name);
+        markDownloaded(session.id).catch(() => {});
       };
-      rec.start(10_000); // a chunk every 10s, so a crash loses little
+      rec.start(10_000); // a piece every 10s, kept in the browser, so a crash loses little
       recorder.current = rec;
       setSeconds(0);
       setBlob(null);
+      setSavedAs("");
       setFolder("");
       setPhase("recording");
       timer.current = setInterval(() => setSeconds((s) => s + 1), 1000);
@@ -157,6 +225,7 @@ export default function Recorder({
       setFolder(data.folder || "");
       onTranscript(data.text);
       loadSaved();
+      if (current.current) removeRecording(current.current.id).catch(() => {});
       setPhase("recorded");
     } catch (err: any) {
       onError(err.message);
@@ -198,6 +267,10 @@ export default function Recorder({
   }
 
   function discard() {
+    if (!savedAs && !window.confirm("Discard this recording? It hasn’t been saved anywhere else.")) return;
+    if (current.current) removeRecording(current.current.id).catch(() => {});
+    current.current = null;
+    setSavedAs("");
     setBlob(null);
     setPreviewUrl("");
     setSeconds(0);
@@ -205,11 +278,79 @@ export default function Recorder({
     setPhase("idle");
   }
 
+  async function downloadLeftover(r: StoredRecording) {
+    onError("");
+    const b = await loadRecording(r.id).catch(() => null);
+    if (!b) return onError("That recording couldn’t be read back from the browser.");
+    downloadBlob(b, recordingFilename(r.title, r.startedAt, r.mime));
+    await markDownloaded(r.id).catch(() => {});
+    loadLeftovers();
+  }
+
+  async function useLeftover(r: StoredRecording) {
+    onError("");
+    const b = await loadRecording(r.id).catch(() => null);
+    if (!b) return onError("That recording couldn’t be read back from the browser.");
+    current.current = { id: r.id, title: r.title, startedAt: r.startedAt, mime: r.mime };
+    setTitle(r.title);
+    setSeconds(r.seconds);
+    setBlob(b);
+    setPreviewUrl(URL.createObjectURL(b));
+    setSavedAs(r.downloaded ? recordingFilename(r.title, r.startedAt, r.mime) : "");
+    setFolder("");
+    setPhase("recorded");
+    setLeftovers((all) => all.filter((x) => x.id !== r.id));
+  }
+
+  async function deleteLeftover(r: StoredRecording) {
+    if (!r.downloaded && !window.confirm("Delete this recording? It hasn’t been saved anywhere else.")) return;
+    await removeRecording(r.id).catch(() => {});
+    loadLeftovers();
+  }
+
   const live = phase === "recording" || phase === "paused";
 
   return (
     <div className="flex flex-col gap-4">
+      {leftovers.length > 0 && !live && (
+        <div className="card flex flex-col gap-3 p-5">
+          <h3 className="text-sm font-semibold text-gray-100">
+            {leftovers.length === 1 ? "A recording is still in this browser" : "Recordings still in this browser"}
+          </h3>
+          <ul className="flex flex-col divide-y divide-gray-800">
+            {leftovers.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm text-gray-200">{r.title || "Untitled recording"}</span>
+                  <span className="block text-xs text-gray-500">
+                    {new Date(r.startedAt).toLocaleString()} · {fmtTime(r.seconds)}
+                    {r.downloaded ? " · saved to your computer" : " · not saved anywhere else yet"}
+                  </span>
+                </span>
+                <span className="flex shrink-0 flex-wrap gap-2">
+                  <button type="button" onClick={() => downloadLeftover(r)} className="btn-secondary">
+                    <Download size={13} /> Download
+                  </button>
+                  <button type="button" onClick={() => useLeftover(r)} disabled={phase === "transcribing"} className="btn-ghost">
+                    Open
+                  </button>
+                  <button type="button" onClick={() => deleteLeftover(r)} className="btn-ghost">
+                    Delete
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="card flex flex-col gap-4 p-5">
+        {local === false && (
+          <p className="text-sm text-gray-400">
+            When you press Stop, the recording is saved to your computer’s Downloads folder. The online Studio can’t
+            transcribe it: open Studio on your Mac and upload the file in the Audio/Video tab.
+          </p>
+        )}
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -277,10 +418,31 @@ export default function Recorder({
         {blob && phase !== "recording" && phase !== "paused" && (
           <div className="flex flex-col gap-3 border-t border-gray-800 pt-4">
             {previewUrl && <audio src={previewUrl} controls className="w-full" />}
+            {savedAs && (
+              <p className="flex items-center gap-1.5 break-all text-sm text-gray-400">
+                <Download size={14} className="shrink-0" /> Saved to your Downloads as {savedAs}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={transcribe} disabled={phase === "transcribing"} className="btn-primary">
-                {phase === "transcribing" ? <Loader2 size={15} className="animate-spin" /> : null}
-                {phase === "transcribing" ? "Transcribing…" : "Save and transcribe"}
+              {local !== false && (
+                <button type="button" onClick={transcribe} disabled={phase === "transcribing"} className="btn-primary">
+                  {phase === "transcribing" ? <Loader2 size={15} className="animate-spin" /> : null}
+                  {phase === "transcribing" ? "Transcribing…" : "Transcribe"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const c = current.current;
+                  const name = c ? recordingFilename(c.title, c.startedAt, c.mime) : "recording.webm";
+                  downloadBlob(blob, name);
+                  setSavedAs(name);
+                  if (c) markDownloaded(c.id).catch(() => {});
+                }}
+                disabled={phase === "transcribing"}
+                className={local === false ? "btn-primary" : "btn-secondary"}
+              >
+                <Download size={14} /> {savedAs ? "Download again" : "Download"}
               </button>
               <button type="button" onClick={discard} disabled={phase === "transcribing"} className="btn-ghost">
                 Discard
@@ -300,7 +462,7 @@ export default function Recorder({
         )}
       </div>
 
-      {saved.length > 0 && (
+      {saved.length > 0 && local !== false && (
         <div className="card p-5">
           <h3 className="mb-2 text-sm font-semibold text-gray-100">Saved meetings</h3>
           <ul className="flex flex-col divide-y divide-gray-800">

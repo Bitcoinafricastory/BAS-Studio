@@ -18,7 +18,8 @@ export async function GET(req: NextRequest) {
       if (text === null) return NextResponse.json({ error: "No transcript found for that meeting" }, { status: 404 });
       return NextResponse.json({ id, text });
     }
-    return NextResponse.json({ meetings: await listMeetings() });
+    // local: false on the hosted Studio, which can't save or transcribe recordings.
+    return NextResponse.json({ meetings: await listMeetings(), local: !process.env.VERCEL });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to load meetings" }, { status: 500 });
   }
