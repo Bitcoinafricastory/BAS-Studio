@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Circle, Download, Loader2, Pause, Play, Square, FolderOpen } from "lucide-react";
-import { helperTranscribeFile } from "@/lib/mac-helper";
+import { followJob, getJob, progressText, rememberJob, rememberedJobs, startFileJob, type HelperJob } from "@/lib/mac-helper";
 import {
   addPiece,
   downloadBlob,
@@ -52,6 +52,8 @@ export default function Recorder({
   const [savedAs, setSavedAs] = useState("");
   // Recordings left in the browser by a refresh, crash or closed tab.
   const [leftovers, setLeftovers] = useState<StoredRecording[]>([]);
+  // Progress of a transcription running on the Mac (hosted Studio only).
+  const [macProgress, setMacProgress] = useState("");
 
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -210,6 +212,35 @@ export default function Recorder({
     if (rec && rec.state !== "inactive") rec.stop();
   }
 
+  // Runs on the Mac as a job, which carries on through a refresh; the page picks it back up.
+  async function transcribeOnMac(start: () => Promise<HelperJob>) {
+    const job = await start();
+    rememberJob("record", job.id);
+    const show = (j: HelperJob) => setMacProgress(progressText(j));
+    show(job);
+    try {
+      return await followJob(job.id, show);
+    } finally {
+      rememberJob("record", null);
+      setMacProgress("");
+    }
+  }
+
+  useEffect(() => {
+    const id = rememberedJobs().record;
+    if (!id) return;
+    setPhase((p) => (p === "idle" ? "transcribing" : p));
+    transcribeOnMac(() => getJob(id))
+      .then((data) => {
+        setFolder(data.folder || "");
+        onTranscript(data.text);
+        loadSaved();
+      })
+      .catch((err) => onError(err.message))
+      .finally(() => setPhase((p) => (p === "transcribing" ? (blob ? "recorded" : "idle") : p)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function transcribe() {
     if (!blob) return;
     setPhase("transcribing");
@@ -219,7 +250,7 @@ export default function Recorder({
       let data: { text: string; folder?: string };
       if (local === false) {
         // The hosted Studio hands the recording to the helper on this Mac, which keeps it in the meetings folder.
-        data = await helperTranscribeFile(blob, { name: `meeting${ext}`, language, saveAs: title.trim() });
+        data = await transcribeOnMac(() => startFileJob(blob, { name: `meeting${ext}`, language, saveAs: title.trim() }));
       } else {
         const form = new FormData();
         form.append("file", blob, `meeting${ext}`);
@@ -422,6 +453,13 @@ export default function Recorder({
           )}
         </div>
 
+        {!blob && phase === "transcribing" && (
+          <p className="flex items-center gap-2 border-t border-gray-800 pt-4 text-sm text-gray-500" role="status">
+            <Loader2 size={14} className="shrink-0 animate-spin" />
+            {macProgress || "Checking on your recording’s transcription…"}
+          </p>
+        )}
+
         {blob && phase !== "recording" && phase !== "paused" && (
           <div className="flex flex-col gap-3 border-t border-gray-800 pt-4">
             {previewUrl && <audio src={previewUrl} controls className="w-full" />}
@@ -455,7 +493,7 @@ export default function Recorder({
             </div>
             {phase === "transcribing" && (
               <p className="text-sm text-gray-500">
-                Whisper is running on this computer. Nothing leaves it. Long meetings can take a few minutes.
+                {macProgress || "Whisper is running on this computer. Nothing leaves it. Long meetings can take a few minutes."}
               </p>
             )}
             {folder && (

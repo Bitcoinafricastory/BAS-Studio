@@ -71,7 +71,7 @@ Install it once, from this folder (it then starts by itself at login):
 ```
 bash helper/install.sh
 ```
-Remove it with `bash helper/install.sh --uninstall`. It listens on 127.0.0.1:47321 only and answers only BAS Studio pages. Recordings are kept in `~/bas-studio-meetings`, as with Studio on your own computer. Log: `~/Library/Logs/bas-studio-helper.log`. The first time, Chrome may ask whether bas-studio.vercel.app may reach devices on your local network: choose Allow. It only works on the Mac where the helper is installed.
+Each transcription runs as a job on the Mac: New Draft shows its progress, it keeps going if you refresh or close the page, and the page picks it back up (with a Stop button). Finished transcripts are kept in `~/bas-studio-transcripts` and listed under "Finished on your Mac". After pulling a new version of the helper, run the install script again. Remove it with `bash helper/install.sh --uninstall`. It listens on 127.0.0.1:47321 only and answers only BAS Studio pages. Recordings are kept in `~/bas-studio-meetings`, as with Studio on your own computer. Log: `~/Library/Logs/bas-studio-helper.log`. The first time, Chrome may ask whether bas-studio.vercel.app may reach devices on your local network: choose Allow. It only works on the Mac where the helper is installed.
 
 ### Grok (xAI) integration — optional
 

@@ -5,13 +5,14 @@ import dynamic from "next/dynamic";
 import { CATEGORIES } from "@/lib/constants";
 import { slugify } from "@/lib/slugify";
 import type { Draft } from "@/types";
-import { Loader2, Send, Sparkles, CheckCircle2, ExternalLink, Users, Link2, AlertTriangle, FileEdit, ShieldCheck, X, Plus } from "lucide-react";
+import { Loader2, MessageSquare, Send, Sparkles, CheckCircle2, ExternalLink, Users, Link2, AlertTriangle, FileEdit, ShieldCheck, X, Plus } from "lucide-react";
 import { readTimeFor } from "@/lib/read-time";
 import { lintDraft } from "@/lib/voice";
 import Link from "next/link";
 import { Page, EmptyState, ErrorBanner } from "@/components/ui/Page";
 import DictationButton from "@/components/editor/DictationButton";
 import DraftChat from "@/components/editor/DraftChat";
+import PassageChat from "@/components/editor/PassageChat";
 
 // next/dynamic drops refs, so the editor handle is passed as an ordinary prop (editorRef) and
 // attached to the real editor inside this wrapper. Without this the handle was always empty and
@@ -53,6 +54,8 @@ export default function EditSendPage() {
   const [selection, setSelection] = useState<{ index: number; length: number } | null>(null);
   const [bubblePos, setBubblePos] = useState<{ top: number; left: number } | null>(null);
   const [improving, setImproving] = useState(false);
+  // "Change this": a chat about the highlighted passage, shown under it.
+  const [asking, setAsking] = useState<{ range: { index: number; length: number }; top: number } | null>(null);
 
   const editorRef = useRef<any>(null);
   const editorWrapperRef = useRef<HTMLDivElement>(null);
@@ -132,6 +135,22 @@ export default function EditSendPage() {
     } else {
       update({ image: fileOrUrl });
     }
+  }
+
+  function openAsk() {
+    const quill = editorRef.current?.getQuill?.();
+    if (!quill || !selection) return;
+    // A triple-click also selects the line break; leave it, or Replace would join two paragraphs.
+    let length = selection.length;
+    while (length > 0 && /\s/.test(quill.getText(selection.index + length - 1, 1))) length--;
+    if (!length) return;
+    const range = { index: selection.index, length };
+    const b = quill.getBounds(range.index, range.length);
+    // Below the highlighted text, inside the editor box (the toolbar sits above the text).
+    const toolbar = editorWrapperRef.current?.querySelector(".ql-toolbar") as HTMLElement | null;
+    setAsking({ range, top: (toolbar?.offsetHeight || 0) + b.bottom + 12 });
+    setSelection(null);
+    setBubblePos(null);
   }
 
   function handleSelectionChange(range: { index: number; length: number } | null) {
@@ -299,7 +318,7 @@ export default function EditSendPage() {
         />
 
         <div className="flex items-center justify-between">
-          <p className="text-xs text-gray-500">Highlight any text to improve it in place.</p>
+          <p className="text-xs text-gray-500">Highlight any text to improve it, or to say what should change.</p>
           <DictationButton onTranscript={handleDictation} />
         </div>
 
@@ -309,15 +328,38 @@ export default function EditSendPage() {
               className="absolute z-20"
               style={{ top: bubblePos.top, left: bubblePos.left }}
             >
-              <button
-                onClick={handleImprove}
-                disabled={improving}
-                className="flex items-center gap-1.5 bg-bas-gold hover:bg-bas-gold-hover disabled:opacity-60 text-on-gold text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg transition-colors"
-              >
-                {improving ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                Improve
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={openAsk}
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="flex items-center gap-1.5 bg-bas-gold hover:bg-bas-gold-hover text-on-gold text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg transition-colors"
+                >
+                  <MessageSquare size={12} />
+                  Change this
+                </button>
+                <button
+                  onClick={handleImprove}
+                  onMouseDown={(e) => e.preventDefault()}
+                  disabled={improving}
+                  className="flex items-center gap-1.5 border border-gray-700 bg-gray-950 hover:border-bas-gold/50 disabled:opacity-60 text-gray-200 text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg transition-colors"
+                >
+                  {improving ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                  Improve
+                </button>
+              </div>
             </div>
+          )}
+          {asking && (
+            <PassageChat
+              key={`${asking.range.index}-${asking.range.length}`}
+              quill={editorRef.current?.getQuill?.()}
+              range={asking.range}
+              top={asking.top}
+              draft={{ title: form.title, excerpt: form.excerpt, content: form.content }}
+              source={form.sourceMaterial?.raw}
+              onContentChange={(content) => update({ content })}
+              onClose={() => setAsking(null)}
+            />
           )}
           <StoryEditor
             editorRef={editorRef}

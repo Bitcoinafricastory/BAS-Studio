@@ -7,7 +7,19 @@ import { FileText, Youtube, Mic, Radio, CircleDot, Loader2, Sparkles, Upload, Co
 import Recorder from "@/components/draft/Recorder";
 import type { Draft } from "@/types";
 import { hasUnverifiedLead, stripUnverifiedLeads } from "@/lib/unverified-lead";
-import { helperTranscribeFile, helperTranscribeLink, isHostedStudio } from "@/lib/mac-helper";
+import {
+  cancelJob,
+  followJob,
+  getJob,
+  isHostedStudio,
+  listJobs,
+  progressText,
+  rememberJob,
+  rememberedJobs,
+  startFileJob,
+  startLinkJob,
+  type HelperJob,
+} from "@/lib/mac-helper";
 
 type Mode = "notes" | "youtube" | "xspace" | "record" | "audio";
 
@@ -52,9 +64,57 @@ export default function NewDraftPage() {
 
   // The hosted Studio can't run Whisper, so it hands transcription to the helper on this Mac.
   const [hosted, setHosted] = useState(false);
+  // Jobs running on the Mac, per tab: shown as progress, and picked back up after a refresh.
+  const [jobs, setJobs] = useState<Partial<Record<Mode, { id: string; text: string }>>>({});
+  // Transcripts the Mac finished recently, so one is never lost to a refresh.
+  const [macJobs, setMacJobs] = useState<HelperJob[]>([]);
+  const refreshMacJobs = () => listJobs().then(setMacJobs).catch(() => {});
+
   useEffect(() => {
-    isHostedStudio().then(setHosted);
+    isHostedStudio().then((h) => {
+      setHosted(h);
+      if (!h) return;
+      refreshMacJobs();
+      // A refresh doesn't stop a job on the Mac: carry on showing it.
+      for (const [slot, id] of Object.entries(rememberedJobs())) {
+        if (slot === "youtube" || slot === "xspace" || slot === "audio") {
+          setMode(slot);
+          transcribe(slot, () => viaMac(slot, () => getJob(id)));
+        }
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function viaMac(m: Mode, start: () => Promise<HelperJob>) {
+    const job = await start();
+    rememberJob(m, job.id);
+    const show = (j: HelperJob) => setJobs((x) => ({ ...x, [m]: { id: j.id, text: progressText(j) } }));
+    show(job);
+    try {
+      return await followJob(job.id, show);
+    } finally {
+      rememberJob(m, null);
+      setJobs((x) => ({ ...x, [m]: undefined }));
+      refreshMacJobs();
+    }
+  }
+
+  function stopJob(m: Mode) {
+    const id = jobs[m]?.id;
+    if (id && window.confirm("Stop this transcription? What’s done so far is lost.")) cancelJob(id).catch(() => {});
+  }
+
+  async function useMacJob(m: Mode, id: string) {
+    setError(m, "");
+    try {
+      const job = await getJob(id);
+      setText(m, job.text || "");
+      setMethods((x) => ({ ...x, [m]: "whisper" }));
+    } catch (err: any) {
+      setError(m, err.message);
+    }
+  }
 
   const [generating, setGenerating] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -112,17 +172,17 @@ export default function NewDraftPage() {
       try {
         return await server(() => postJson({ youtubeUrl: youtubeUrl.trim() }));
       } catch (err: any) {
-        if (hosted && err.needsMac) return helperTranscribeLink(youtubeUrl.trim());
+        if (hosted && err.needsMac) return viaMac("youtube", () => startLinkJob(youtubeUrl.trim()));
         throw err;
       }
     });
   const fetchSpace = () =>
     transcribe("xspace", () =>
-      hosted ? helperTranscribeLink(spaceUrl.trim()) : server(() => postJson({ xSpaceUrl: spaceUrl.trim() })),
+      hosted ? viaMac("xspace", () => startLinkJob(spaceUrl.trim())) : server(() => postJson({ xSpaceUrl: spaceUrl.trim() })),
     );
   const transcribeFile = () => {
     const file = audioFile as File;
-    if (hosted) return transcribe("audio", () => helperTranscribeFile(file, { name: file.name }));
+    if (hosted) return transcribe("audio", () => viaMac("audio", () => startFileJob(file, { name: file.name })));
     const form = new FormData();
     form.append("file", file);
     return transcribe("audio", () => server(() => fetch("/api/transcribe", { method: "POST", body: form })));
@@ -223,7 +283,7 @@ export default function NewDraftPage() {
             onSubmit={fetchYoutube}
           />
           {working ? (
-            <Progress>
+            <Progress text={jobs.youtube?.text} onStop={jobs.youtube ? () => stopJob("youtube") : undefined}>
               Checking for captions first. If there aren’t any, Studio falls back to downloading the audio and transcribing it with
               Whisper, which can take a few minutes.
             </Progress>
@@ -231,6 +291,7 @@ export default function NewDraftPage() {
             !texts.youtube && <Hint>Most videos have captions, so this is usually quick.</Hint>
           )}
           <TranscriptBox value={texts.youtube} onChange={(v) => setText("youtube", v)} method={methods.youtube} onClear={() => clearSource("youtube")} />
+          <MacJobs jobs={macJobs.filter((j) => j.kind === "youtube")} onUse={(id) => useMacJob("youtube", id)} />
         </div>
       )}
 
@@ -248,7 +309,9 @@ export default function NewDraftPage() {
             onSubmit={fetchSpace}
           />
           {working ? (
-            <Progress>Downloading the replay and transcribing it with Whisper. Long Spaces can take several minutes.</Progress>
+            <Progress text={jobs.xspace?.text} onStop={jobs.xspace ? () => stopJob("xspace") : undefined}>
+              Downloading the replay and transcribing it with Whisper. Long Spaces can take several minutes.
+            </Progress>
           ) : (
             !texts.xspace && (
               <Hint>
@@ -263,6 +326,7 @@ export default function NewDraftPage() {
             note="Whisper doesn’t label speakers. Fix names and quotes before drafting."
             onClear={() => clearSource("xspace")}
           />
+          <MacJobs jobs={macJobs.filter((j) => j.kind === "xspace")} onUse={(id) => useMacJob("xspace", id)} />
         </div>
       )}
 
@@ -310,11 +374,14 @@ export default function NewDraftPage() {
             </button>
           </div>
           {working ? (
-            <Progress>Transcribing with Whisper on this computer. Long files can take a few minutes.</Progress>
+            <Progress text={jobs.audio?.text} onStop={jobs.audio ? () => stopJob("audio") : undefined}>
+              Transcribing with Whisper on this computer. Long files can take a few minutes.
+            </Progress>
           ) : (
             !texts.audio && <Hint>MP3, M4A, WAV, MP4 and most other formats work.</Hint>
           )}
           <TranscriptBox value={texts.audio} onChange={(v) => setText("audio", v)} method={methods.audio} onClear={() => clearSource("audio")} />
+          <MacJobs jobs={macJobs.filter((j) => j.kind === "file")} onUse={(id) => useMacJob("audio", id)} />
         </div>
       )}
 
@@ -416,11 +483,47 @@ function UrlRow({
   );
 }
 
-function Progress({ children }: { children: React.ReactNode }) {
+function Progress({ children, text, onStop }: { children: React.ReactNode; text?: string; onStop?: () => void }) {
   return (
     <div className="flex items-start gap-2.5 rounded-xl border border-gray-800 bg-gray-900/40 px-4 py-3 text-sm text-gray-400" role="status">
       <Loader2 size={15} className="mt-0.5 shrink-0 animate-spin text-gold-fg" />
-      <p className="leading-relaxed">{children}</p>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="leading-relaxed">{text || children}</p>
+        {text && (
+          <p className="text-xs text-gray-500">It keeps going on your Mac if you refresh or leave this page; come back to New Draft to see it.</p>
+        )}
+      </div>
+      {onStop && (
+        <button type="button" onClick={onStop} className="btn-ghost shrink-0 py-1 text-xs">
+          Stop
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Transcripts the Mac finished recently, so one is never lost to a refresh. */
+function MacJobs({ jobs, onUse }: { jobs: HelperJob[]; onUse: (id: string) => void }) {
+  const done = jobs.filter((j) => j.status === "done").slice(0, 5);
+  if (!done.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-xs text-gray-500">Finished on your Mac</p>
+      <ul className="flex flex-col divide-y divide-gray-800 rounded-xl border border-gray-800">
+        {done.map((j) => (
+          <li key={j.id} className="flex items-center justify-between gap-3 px-3 py-2">
+            <span className="min-w-0">
+              <span className="block truncate text-sm text-gray-300">{j.label}</span>
+              <span className="block text-xs text-gray-600">
+                {new Date(j.finishedAt).toLocaleString()} · {j.words?.toLocaleString()} words
+              </span>
+            </span>
+            <button type="button" onClick={() => onUse(j.id)} className="btn-ghost shrink-0 text-xs">
+              Use this
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

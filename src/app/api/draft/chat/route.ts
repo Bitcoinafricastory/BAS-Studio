@@ -26,6 +26,11 @@ const SCHEMA = {
     },
     title: { type: "string", description: "The new headline. Only if you changed it." },
     excerpt: { type: "string", description: "The new excerpt. Only if you changed it." },
+    passage: {
+      type: "string",
+      description:
+        "Only when she highlighted a passage and asked you to change it: the new version of that passage alone, as plain text with no HTML.",
+    },
     content: {
       type: "string",
       description:
@@ -64,10 +69,11 @@ export async function POST(req: NextRequest) {
   if (denied) return denied;
 
   try {
-    const { messages, draft, source } = (await req.json()) as {
+    const { messages, draft, source, selection } = (await req.json()) as {
       messages: ChatTurn[];
       draft: { title: string; excerpt: string; content: string };
       source?: string;
+      selection?: string; // the passage she highlighted, when the chat is about that passage
     };
     const turns = (Array.isArray(messages) ? messages : [])
       .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
@@ -96,6 +102,16 @@ The source material the draft was written from (transcript or notes; for facts a
 ${source.slice(0, 120_000)}
 </source>`
         : ""
+    }${
+      selection?.trim()
+        ? `
+
+She highlighted this passage and is talking about it:
+<highlighted>
+${selection.trim()}
+</highlighted>
+If she asks for a change, put the new version of the highlighted passage alone in passage (plain text, no HTML) and leave title, excerpt and content empty. Change nothing outside it.`
+        : ""
     }`;
 
     const history = turns.map((m, i) =>
@@ -119,13 +135,13 @@ ${source.slice(0, 120_000)}
           res.stop_reason === "max_tokens" ? "The draft was too long to change in one go. Try a smaller request." : "No answer came back. Try again.",
         );
       }
-      return block.input as { reply: string; title?: string; excerpt?: string; content?: string };
+      return block.input as { reply: string; title?: string; excerpt?: string; content?: string; passage?: string };
     };
 
     let out = await ask(history);
 
     // One retry if the change itself broke the BAS style where the old version didn't.
-    const changedText = [out.title, out.excerpt, out.content ? htmlToText(out.content) : ""].filter(Boolean).join("\n");
+    const changedText = [out.title, out.excerpt, out.content ? htmlToText(out.content) : "", out.passage].filter(Boolean).join("\n");
     if (changedText) {
       const before = lintWording([draft.title, draft.excerpt, htmlToText(draft.content)].join("\n")).length;
       const issues = lintWording(changedText);
@@ -139,6 +155,11 @@ ${source.slice(0, 120_000)}
           },
         ]);
       }
+    }
+
+    if (selection?.trim()) {
+      const passage = out.passage?.trim();
+      return NextResponse.json({ reply: out.reply, passage: passage && passage !== selection.trim() ? passage : null, changes: null });
     }
 
     const changed: { title?: string; excerpt?: string; content?: string } = {};
