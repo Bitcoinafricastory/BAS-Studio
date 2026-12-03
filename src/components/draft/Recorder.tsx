@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Circle, Download, Loader2, Pause, Play, Square, FolderOpen } from "lucide-react";
+import { helperTranscribeFile } from "@/lib/mac-helper";
 import {
   addPiece,
   downloadBlob,
@@ -214,14 +215,20 @@ export default function Recorder({
     setPhase("transcribing");
     onError("");
     try {
-      const form = new FormData();
       const ext = blob.type.includes("mp4") ? ".m4a" : ".webm";
-      form.append("file", blob, `meeting${ext}`);
-      form.append("title", title.trim());
-      form.append("language", language);
-      const res = await fetch("/api/meetings", { method: "POST", body: form });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Transcription failed");
+      let data: { text: string; folder?: string };
+      if (local === false) {
+        // The hosted Studio hands the recording to the helper on this Mac, which keeps it in the meetings folder.
+        data = await helperTranscribeFile(blob, { name: `meeting${ext}`, language, saveAs: title.trim() });
+      } else {
+        const form = new FormData();
+        form.append("file", blob, `meeting${ext}`);
+        form.append("title", title.trim());
+        form.append("language", language);
+        const res = await fetch("/api/meetings", { method: "POST", body: form });
+        data = await res.json();
+        if (!res.ok) throw new Error((data as any).error || "Transcription failed");
+      }
       setFolder(data.folder || "");
       onTranscript(data.text);
       loadSaved();
@@ -347,8 +354,8 @@ export default function Recorder({
       <div className="card flex flex-col gap-4 p-5">
         {local === false && (
           <p className="text-sm text-gray-400">
-            When you press Stop, the recording is saved to your computer’s Downloads folder. The online Studio can’t
-            transcribe it: open Studio on your Mac and upload the file in the Audio/Video tab.
+            When you press Stop, the recording is saved to your Downloads. Transcribe runs Whisper on your Mac through
+            the BAS helper, and keeps a copy in your meetings folder.
           </p>
         )}
         <input
@@ -424,12 +431,10 @@ export default function Recorder({
               </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              {local !== false && (
-                <button type="button" onClick={transcribe} disabled={phase === "transcribing"} className="btn-primary">
-                  {phase === "transcribing" ? <Loader2 size={15} className="animate-spin" /> : null}
-                  {phase === "transcribing" ? "Transcribing…" : "Transcribe"}
-                </button>
-              )}
+              <button type="button" onClick={transcribe} disabled={phase === "transcribing"} className="btn-primary">
+                {phase === "transcribing" ? <Loader2 size={15} className="animate-spin" /> : null}
+                {phase === "transcribing" ? "Transcribing…" : "Transcribe"}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -440,7 +445,7 @@ export default function Recorder({
                   if (c) markDownloaded(c.id).catch(() => {});
                 }}
                 disabled={phase === "transcribing"}
-                className={local === false ? "btn-primary" : "btn-secondary"}
+                className="btn-secondary"
               >
                 <Download size={14} /> {savedAs ? "Download again" : "Download"}
               </button>

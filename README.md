@@ -63,6 +63,16 @@ brew install ffmpeg  # if you don't already have it
 ```
 Verify `whisper` and (optionally) `yt-dlp` are on your PATH before testing New Draft — errors from this screen will tell you which one is missing.
 
+### The Mac helper (transcribing from the online Studio)
+
+The online Studio (bas-studio.vercel.app) runs on Vercel, which has no Whisper and refuses uploads over 4.5 MB. So when you press Transcribe there (Record, Audio/Video, X Space, or a YouTube video without captions), Chrome sends the audio or link straight to a small helper on your Mac, Whisper runs there, and the text comes back to the page. Nothing goes through Vercel, and there is no size limit or cost.
+
+Install it once, from this folder (it then starts by itself at login):
+```
+bash helper/install.sh
+```
+Remove it with `bash helper/install.sh --uninstall`. It listens on 127.0.0.1:47321 only and answers only BAS Studio pages. Recordings are kept in `~/bas-studio-meetings`, as with Studio on your own computer. Log: `~/Library/Logs/bas-studio-helper.log`. The first time, Chrome may ask whether bas-studio.vercel.app may reach devices on your local network: choose Allow. It only works on the Mac where the helper is installed.
+
 ### Grok (xAI) integration — optional
 
 Two additive features, both off/silent if no key is set:

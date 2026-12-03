@@ -18,6 +18,13 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300; // local transcription can take a while
 
+// local: false on the hosted Studio, where the page hands Whisper jobs to the helper on the Mac.
+export async function GET() {
+  const denied = await requireAuth();
+  if (denied) return denied;
+  return NextResponse.json({ local: !process.env.VERCEL });
+}
+
 export async function POST(req: NextRequest) {
   const denied = await requireAuth();
   if (denied) return denied;
@@ -64,7 +71,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unsupported content type" }, { status: 400 });
   } catch (err: any) {
     if (err instanceof LocalOnlyError) {
-      return NextResponse.json({ error: err.message }, { status: 400 });
+      return NextResponse.json({ error: err.message, needsMac: true }, { status: 400 });
     }
     console.error("Transcribe error:", err);
     return NextResponse.json({ error: err.message || "Transcription failed" }, { status: 500 });

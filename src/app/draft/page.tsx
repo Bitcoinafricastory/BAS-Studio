@@ -7,6 +7,7 @@ import { FileText, Youtube, Mic, Radio, CircleDot, Loader2, Sparkles, Upload, Co
 import Recorder from "@/components/draft/Recorder";
 import type { Draft } from "@/types";
 import { hasUnverifiedLead, stripUnverifiedLeads } from "@/lib/unverified-lead";
+import { helperTranscribeFile, helperTranscribeLink, isHostedStudio } from "@/lib/mac-helper";
 
 type Mode = "notes" | "youtube" | "xspace" | "record" | "audio";
 
@@ -49,6 +50,12 @@ export default function NewDraftPage() {
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // The hosted Studio can't run Whisper, so it hands transcription to the helper on this Mac.
+  const [hosted, setHosted] = useState(false);
+  useEffect(() => {
+    isHostedStudio().then(setHosted);
+  }, []);
+
   const [generating, setGenerating] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
 
@@ -70,17 +77,11 @@ export default function NewDraftPage() {
     }
   }, []);
 
-  async function transcribe(m: Mode, request: () => Promise<Response>) {
+  async function transcribe(m: Mode, run: () => Promise<{ text: string; method: string }>) {
     setBusy(m);
     setError(m, "");
     try {
-      const res = await request();
-      // A hosted copy rejects files over 4.5 MB before Studio sees them, with a page that isn't JSON.
-      if (res.status === 413) {
-        throw new Error("That file is too big for the hosted Studio. Run Studio on your own computer to transcribe it.");
-      }
-      const data = await res.json().catch(() => ({ error: `Transcription failed (error ${res.status}).` }));
-      if (!res.ok) throw new Error(data.error || "Transcription failed");
+      const data = await run();
       setText(m, data.text);
       setMethods((x) => ({ ...x, [m]: data.method }));
     } catch (err: any) {
@@ -90,15 +91,41 @@ export default function NewDraftPage() {
     }
   }
 
+  // Asks Studio's own server. Its error carries needsMac when the job needs Whisper and Studio is hosted.
+  async function server(request: () => Promise<Response>): Promise<{ text: string; method: string }> {
+    const res = await request();
+    // A hosted copy rejects files over 4.5 MB before Studio sees them, with a page that isn't JSON.
+    if (res.status === 413) {
+      throw new Error("That file is too big for the hosted Studio. Run Studio on your own computer to transcribe it.");
+    }
+    const data = await res.json().catch(() => ({ error: `Transcription failed (error ${res.status}).` }));
+    if (!res.ok) throw Object.assign(new Error(data.error || "Transcription failed"), { needsMac: Boolean(data.needsMac) });
+    return data;
+  }
+
   const postJson = (body: object) =>
     fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-  const fetchYoutube = () => transcribe("youtube", () => postJson({ youtubeUrl: youtubeUrl.trim() }));
-  const fetchSpace = () => transcribe("xspace", () => postJson({ xSpaceUrl: spaceUrl.trim() }));
+  // Captions come from Studio's server either way. Only a video without them goes to the Mac.
+  const fetchYoutube = () =>
+    transcribe("youtube", async () => {
+      try {
+        return await server(() => postJson({ youtubeUrl: youtubeUrl.trim() }));
+      } catch (err: any) {
+        if (hosted && err.needsMac) return helperTranscribeLink(youtubeUrl.trim());
+        throw err;
+      }
+    });
+  const fetchSpace = () =>
+    transcribe("xspace", () =>
+      hosted ? helperTranscribeLink(spaceUrl.trim()) : server(() => postJson({ xSpaceUrl: spaceUrl.trim() })),
+    );
   const transcribeFile = () => {
+    const file = audioFile as File;
+    if (hosted) return transcribe("audio", () => helperTranscribeFile(file, { name: file.name }));
     const form = new FormData();
-    form.append("file", audioFile as File);
-    return transcribe("audio", () => fetch("/api/transcribe", { method: "POST", body: form }));
+    form.append("file", file);
+    return transcribe("audio", () => server(() => fetch("/api/transcribe", { method: "POST", body: form })));
   };
 
   async function generate() {
