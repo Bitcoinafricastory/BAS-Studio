@@ -2,7 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Circle, Download, Loader2, Pause, Play, Square, FolderOpen } from "lucide-react";
-import { followJob, getJob, progressText, rememberJob, rememberedJobs, startFileJob, type HelperJob } from "@/lib/mac-helper";
+import {
+  followJob,
+  getJob,
+  getTranscript,
+  listTranscripts,
+  progressText,
+  rememberJob,
+  rememberedJobs,
+  startFileJob,
+  type HelperJob,
+  type SavedTranscript,
+} from "@/lib/mac-helper";
+import MacTranscripts from "./MacTranscripts";
 import {
   addPiece,
   downloadBlob,
@@ -54,6 +66,8 @@ export default function Recorder({
   const [leftovers, setLeftovers] = useState<StoredRecording[]>([]);
   // Progress of a transcription running on the Mac (hosted Studio only).
   const [macProgress, setMacProgress] = useState("");
+  // Meetings transcribed on the Mac, listed on the hosted Studio.
+  const [macSaved, setMacSaved] = useState<SavedTranscript[]>([]);
 
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -72,6 +86,11 @@ export default function Recorder({
       if (res.ok) {
         setSaved(data.meetings);
         setLocal(data.local !== false);
+        if (data.local === false) {
+          listTranscripts()
+            .then((all) => setMacSaved(all.filter((t) => t.kind === "recording")))
+            .catch(() => {});
+        }
       }
     } catch {}
   }, []);
@@ -278,6 +297,15 @@ export default function Recorder({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Couldn’t open that meeting");
       onTranscript(data.text);
+    } catch (err: any) {
+      onError(err.message);
+    }
+  }
+
+  async function openOnMac(id: string) {
+    onError("");
+    try {
+      onTranscript((await getTranscript(id)).text);
     } catch (err: any) {
       onError(err.message);
     }
@@ -504,6 +532,12 @@ export default function Recorder({
           </div>
         )}
       </div>
+
+      {local === false && macSaved.length > 0 && (
+        <div className="card p-5">
+          <MacTranscripts items={macSaved} onUse={openOnMac} action="Open transcript" />
+        </div>
+      )}
 
       {saved.length > 0 && local !== false && (
         <div className="card p-5">

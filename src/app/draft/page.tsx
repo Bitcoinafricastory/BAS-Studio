@@ -11,15 +11,18 @@ import {
   cancelJob,
   followJob,
   getJob,
+  getTranscript,
   isHostedStudio,
-  listJobs,
+  listTranscripts,
   progressText,
   rememberJob,
   rememberedJobs,
   startFileJob,
   startLinkJob,
   type HelperJob,
+  type SavedTranscript,
 } from "@/lib/mac-helper";
+import MacTranscripts from "@/components/draft/MacTranscripts";
 
 type Mode = "notes" | "youtube" | "xspace" | "record" | "audio";
 
@@ -66,9 +69,9 @@ export default function NewDraftPage() {
   const [hosted, setHosted] = useState(false);
   // Jobs running on the Mac, per tab: shown as progress, and picked back up after a refresh.
   const [jobs, setJobs] = useState<Partial<Record<Mode, { id: string; text: string }>>>({});
-  // Transcripts the Mac finished recently, so one is never lost to a refresh.
-  const [macJobs, setMacJobs] = useState<HelperJob[]>([]);
-  const refreshMacJobs = () => listJobs().then(setMacJobs).catch(() => {});
+  // Transcripts saved on the Mac, so one is never lost to a refresh.
+  const [saved, setSaved] = useState<SavedTranscript[]>([]);
+  const refreshMacJobs = () => listTranscripts().then(setSaved).catch(() => {});
 
   useEffect(() => {
     isHostedStudio().then((h) => {
@@ -108,8 +111,8 @@ export default function NewDraftPage() {
   async function useMacJob(m: Mode, id: string) {
     setError(m, "");
     try {
-      const job = await getJob(id);
-      setText(m, job.text || "");
+      const t = await getTranscript(id);
+      setText(m, t.text || "");
       setMethods((x) => ({ ...x, [m]: "whisper" }));
     } catch (err: any) {
       setError(m, err.message);
@@ -291,7 +294,7 @@ export default function NewDraftPage() {
             !texts.youtube && <Hint>Most videos have captions, so this is usually quick.</Hint>
           )}
           <TranscriptBox value={texts.youtube} onChange={(v) => setText("youtube", v)} method={methods.youtube} onClear={() => clearSource("youtube")} />
-          <MacJobs jobs={macJobs.filter((j) => j.kind === "youtube")} onUse={(id) => useMacJob("youtube", id)} />
+          <MacTranscripts items={saved.filter((t) => t.kind === "youtube")} onUse={(id) => useMacJob("youtube", id)} />
         </div>
       )}
 
@@ -326,7 +329,7 @@ export default function NewDraftPage() {
             note="Whisper doesn’t label speakers. Fix names and quotes before drafting."
             onClear={() => clearSource("xspace")}
           />
-          <MacJobs jobs={macJobs.filter((j) => j.kind === "xspace")} onUse={(id) => useMacJob("xspace", id)} />
+          <MacTranscripts items={saved.filter((t) => t.kind === "xspace")} onUse={(id) => useMacJob("xspace", id)} />
         </div>
       )}
 
@@ -381,7 +384,7 @@ export default function NewDraftPage() {
             !texts.audio && <Hint>MP3, M4A, WAV, MP4 and most other formats work.</Hint>
           )}
           <TranscriptBox value={texts.audio} onChange={(v) => setText("audio", v)} method={methods.audio} onClear={() => clearSource("audio")} />
-          <MacJobs jobs={macJobs.filter((j) => j.kind === "file")} onUse={(id) => useMacJob("audio", id)} />
+          <MacTranscripts items={saved.filter((t) => t.kind === "file")} onUse={(id) => useMacJob("audio", id)} />
         </div>
       )}
 
@@ -502,31 +505,6 @@ function Progress({ children, text, onStop }: { children: React.ReactNode; text?
   );
 }
 
-/** Transcripts the Mac finished recently, so one is never lost to a refresh. */
-function MacJobs({ jobs, onUse }: { jobs: HelperJob[]; onUse: (id: string) => void }) {
-  const done = jobs.filter((j) => j.status === "done").slice(0, 5);
-  if (!done.length) return null;
-  return (
-    <div className="flex flex-col gap-1.5">
-      <p className="text-xs text-gray-500">Finished on your Mac</p>
-      <ul className="flex flex-col divide-y divide-gray-800 rounded-xl border border-gray-800">
-        {done.map((j) => (
-          <li key={j.id} className="flex items-center justify-between gap-3 px-3 py-2">
-            <span className="min-w-0">
-              <span className="block truncate text-sm text-gray-300">{j.label}</span>
-              <span className="block text-xs text-gray-600">
-                {new Date(j.finishedAt).toLocaleString()} · {j.words?.toLocaleString()} words
-              </span>
-            </span>
-            <button type="button" onClick={() => onUse(j.id)} className="btn-ghost shrink-0 text-xs">
-              Use this
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 function Hint({ children }: { children: React.ReactNode }) {
   return <p className="text-xs leading-relaxed text-gray-600">{children}</p>;

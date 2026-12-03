@@ -143,3 +143,16 @@ export async function isHostedStudio(): Promise<boolean> {
     return false;
   }
 }
+
+export interface SavedTranscript {
+  id: string;
+  title: string;
+  kind: "youtube" | "xspace" | "file" | "recording";
+  words: number;
+  savedAt: string;
+}
+
+/** Every transcript saved on the Mac (helper version 3 and later), newest first. */
+export const listTranscripts = () => call<{ transcripts: SavedTranscript[] }>("/transcripts").then((d) => d.transcripts);
+export const getTranscript = (id: string) =>
+  call<{ id: string; title: string; text: string }>(`/transcripts/text?${new URLSearchParams({ id })}`);

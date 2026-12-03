@@ -23,7 +23,7 @@
 
 import { createServer } from "node:http";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { execFile as execFileCb, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
@@ -33,7 +33,7 @@ import path from "node:path";
 
 const execFile = promisify(execFileCb);
 
-const VERSION = 2;
+const VERSION = 3;
 const PORT = Number(process.env.BAS_HELPER_PORT) || 47321;
 const WHISPER = process.env.WHISPER_BIN || "whisper";
 const MODEL = process.env.WHISPER_MODEL || "base";
@@ -192,11 +192,105 @@ const slugOf = (s, sep = "_", upper = true) => {
 };
 const meetingId = (title) => (slugOf(title) ? `meeting-${stamp()}_${slugOf(title)}` : `meeting-${stamp()}`);
 
+// Saved transcripts start with a few "# " lines (title, kind, source), then a blank line, then the text.
 async function keepTranscript(job, text) {
   await mkdir(TRANSCRIPTS_DIR, { recursive: true });
   const file = path.join(TRANSCRIPTS_DIR, `${stamp()}-${slugOf(job.label, "-", false) || "transcript"}.txt`);
-  await writeFile(file, `${job.label}\n\n${text}\n`);
+  const head = [`# title: ${job.label}`, `# kind: ${job.kind}`, job.source ? `# source: ${job.source}` : ""].filter(Boolean);
+  await writeFile(file, `${head.join("\n")}\n\n${text}\n`);
   return file;
+}
+
+function parseTranscript(raw, fallbackTitle) {
+  const meta = {};
+  let body = raw;
+  const m = /^((?:# [a-z]+: .*\n)+)\n/.exec(raw);
+  if (m) {
+    for (const line of m[1].split("\n")) {
+      const kv = /^# ([a-z]+): (.*)$/.exec(line);
+      if (kv) meta[kv[1]] = kv[2].trim();
+    }
+    body = raw.slice(m[0].length);
+  } else {
+    // Version 2 wrote the title alone on the first line.
+    const v2 = /^(https?:\/\/\S+|[^\n]{1,200})\n\n/.exec(raw);
+    if (v2 && /^https?:\/\//.test(v2[1])) {
+      meta.title = v2[1];
+      body = raw.slice(v2[0].length);
+    }
+  }
+  const title = meta.title || fallbackTitle;
+  const kind = meta.kind || (/youtu/i.test(title) || /^youtube-/.test(fallbackTitle) ? "youtube" : /x\.com\/i\/spaces/.test(title) ? "xspace" : "file");
+  return { title, kind, source: meta.source || "", text: body.trim() };
+}
+
+const FILE_ID = /^[\w.-]{1,200}\.txt$/;
+const MEETING_ID = /^meeting-\d{8}-\d{6}(?:_[A-Z0-9_]{1,60})?$/;
+// Meeting folders keep the title in capitals ("MEETING_WITH_MONRAJ"), so give it back readable case.
+const SMALL_WORDS = new Set(["a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"]);
+const meetingTitle = (id) => {
+  const m = /^meeting-\d{8}-\d{6}_?(.*)$/.exec(id);
+  if (!m || !m[1]) return "Untitled recording";
+  return m[1]
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map((w, i) => (i > 0 && SMALL_WORDS.has(w) ? w : w[0].toUpperCase() + w.slice(1)))
+    .join(" ");
+};
+// When it was made, from the "20261203-152000" in its name (local time); otherwise the file's date.
+const stampedAt = (name, fallback) => {
+  const m = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(name);
+  if (!m) return fallback.toISOString();
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  return isNaN(d.getTime()) ? fallback.toISOString() : d.toISOString();
+};
+const wordsIn = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+/** Every transcript saved on this Mac: links and uploads, and recordings. Newest first. */
+async function listTranscripts() {
+  const out = [];
+  for (const name of await readdir(TRANSCRIPTS_DIR).catch(() => [])) {
+    if (!FILE_ID.test(name)) continue;
+    const file = path.join(TRANSCRIPTS_DIR, name);
+    const [raw, info] = await Promise.all([readFile(file, "utf8").catch(() => ""), stat(file).catch(() => null)]);
+    if (!raw || !info) continue;
+    const t = parseTranscript(raw, name.replace(/\.txt$/, ""));
+    out.push({ id: name, title: t.title, kind: t.kind, words: wordsIn(t.text), savedAt: stampedAt(name, info.mtime) });
+  }
+  for (const dir of await readdir(MEETINGS_DIR).catch(() => [])) {
+    if (!MEETING_ID.test(dir)) continue;
+    const file = path.join(MEETINGS_DIR, dir, "transcript.txt");
+    const [raw, info] = await Promise.all([readFile(file, "utf8").catch(() => ""), stat(file).catch(() => null)]);
+    if (!raw || !info) continue;
+    out.push({ id: `meeting:${dir}`, title: meetingTitle(dir), kind: "recording", words: wordsIn(raw), savedAt: stampedAt(dir, info.mtime) });
+  }
+  return out.sort((a, b) => b.savedAt.localeCompare(a.savedAt)).slice(0, 200);
+}
+
+async function readTranscript(id) {
+  if (id.startsWith("meeting:")) {
+    const dir = id.slice("meeting:".length);
+    if (!MEETING_ID.test(dir)) return null;
+    const raw = await readFile(path.join(MEETINGS_DIR, dir, "transcript.txt"), "utf8").catch(() => null);
+    return raw === null ? null : { id, title: meetingTitle(dir), text: raw.trim() };
+  }
+  if (!FILE_ID.test(id)) return null;
+  const raw = await readFile(path.join(TRANSCRIPTS_DIR, id), "utf8").catch(() => null);
+  if (raw === null) return null;
+  const t = parseTranscript(raw, id.replace(/\.txt$/, ""));
+  return { id, title: t.title, text: t.text };
+}
+
+/** The video's title, for a readable name in Studio. Falls back to the link. */
+async function titleOf(url) {
+  try {
+    const { stdout } = await execFile("yt-dlp", ["--skip-download", "--no-playlist", "--print", "title", "--", url], { timeout: 45_000 });
+    const t = stdout.trim().split("\n")[0];
+    return t && t !== "NA" ? t.slice(0, 200) : url;
+  } catch {
+    return url;
+  }
 }
 
 async function finish(job, work) {
@@ -243,6 +337,8 @@ function startLinkJob(body) {
     oneAtATime(async () => {
       const dir = await mkdtemp(path.join(os.tmpdir(), "bas-helper-"));
       try {
+        job.status = "downloading";
+        job.label = await titleOf(url);
         const file = await download(job, url, dir);
         const text = await whisper(job, file, body.language);
         return { text, savedTo: await keepTranscript(job, text) };
@@ -386,6 +482,13 @@ const server = createServer(async (req, res) => {
         }
         return send(200, publicJob(job, false));
       }
+    }
+
+    // Saved transcripts: the list, and one transcript's text.
+    if (req.method === "GET" && p === "/transcripts") return send(200, { transcripts: await listTranscripts() });
+    if (req.method === "GET" && p === "/transcripts/text") {
+      const t = await readTranscript(url.searchParams.get("id") || "");
+      return t ? send(200, t) : send(404, { error: "That transcript isn’t on this Mac any more." });
     }
 
     // Version 1 calls, used by Studio pages opened before the update: start a job and wait.
