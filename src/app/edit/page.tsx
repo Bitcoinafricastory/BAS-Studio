@@ -11,6 +11,7 @@ import { lintDraft } from "@/lib/voice";
 import Link from "next/link";
 import { Page, EmptyState, ErrorBanner } from "@/components/ui/Page";
 import DictationButton from "@/components/editor/DictationButton";
+import DraftChat from "@/components/editor/DraftChat";
 
 // next/dynamic drops refs, so the editor handle is passed as an ordinary prop (editorRef) and
 // attached to the real editor inside this wrapper. Without this the handle was always empty and
@@ -343,6 +344,12 @@ export default function EditSendPage() {
 
       {/* Sidebar */}
       <div className="flex flex-col gap-4">
+        <DraftChat
+          draft={{ title: form.title, excerpt: form.excerpt, content: form.content }}
+          source={form.sourceMaterial?.raw}
+          onChange={(patch) => update({ ...patch, ...(patch.title !== undefined ? { slug: slugify(patch.title) } : {}) })}
+        />
+
         <div className="card p-4 flex flex-col gap-3">
           <ImageUploader
             value={form.image}
