@@ -1,15 +1,11 @@
 import { getAdminDb } from "./firebase-admin";
+import { isHosted } from "./hosted";
 
 const SETTINGS_COLLECTION = "settings";
 const SECRETS_DOC = "secrets";
 
 /** New or changed passcodes must be at least this long. Existing ones keep working. */
 export const MIN_PASSCODE_LENGTH = 10;
-
-/** True on Vercel, where anyone on the internet can reach the app. */
-export function isHosted(): boolean {
-  return Boolean(process.env.VERCEL);
-}
 
 /**
  * Whether the first passcode can be created from the app itself. Only on your own machine, and
@@ -23,7 +19,7 @@ export function canCreatePasscodeHere(): boolean {
 /** What to tell someone when no passcode exists yet. */
 export function missingPasscodeMessage(): string {
   if (isHosted()) {
-    return "Studio has no passcode yet, so it stays locked. Add BAS_STUDIO_PASSCODE in Vercel's environment variables, then redeploy.";
+    return "Studio has no passcode yet, so it stays locked. Add BAS_STUDIO_PASSCODE to the server's settings, then restart Studio.";
   }
   if (!process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
     return "Studio has no passcode yet. Add BAS_STUDIO_PASSCODE to .env.local and restart Studio.";

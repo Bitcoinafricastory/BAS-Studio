@@ -65,13 +65,13 @@ Verify `whisper` and (optionally) `yt-dlp` are on your PATH before testing New D
 
 ### The Mac helper (transcribing from the online Studio)
 
-The online Studio (bas-studio.vercel.app) runs on Vercel, which has no Whisper and refuses uploads over 4.5 MB. So when you press Transcribe there (Record, Audio/Video, X Space, or a YouTube video without captions), Chrome sends the audio or link straight to a small helper on your Mac, Whisper runs there, and the text comes back to the page. Nothing goes through Vercel, and there is no size limit or cost.
+The online Studio (studio.bitcoinafricastory.com) runs on a small server, which has no Whisper and too little memory to run it. So when you press Transcribe there (Record, Audio/Video, X Space, or a YouTube video without captions), Chrome sends the audio or link straight to a small helper on your Mac, Whisper runs there, and the text comes back to the page. Nothing goes through the server, and there is no size limit or cost.
 
 Install it once, from this folder (it then starts by itself at login):
 ```
 bash helper/install.sh
 ```
-Each transcription runs as a job on the Mac: New Draft shows its progress, it keeps going if you refresh or close the page, and the page picks it back up (with a Stop button). Finished transcripts are kept in `~/bas-studio-transcripts` and listed under "Finished on your Mac". After pulling a new version of the helper, run the install script again. Remove it with `bash helper/install.sh --uninstall`. It listens on 127.0.0.1:47321 only and answers only BAS Studio pages. Recordings are kept in `~/bas-studio-meetings`, as with Studio on your own computer. Log: `~/Library/Logs/bas-studio-helper.log`. The first time, Chrome may ask whether bas-studio.vercel.app may reach devices on your local network: choose Allow. It only works on the Mac where the helper is installed.
+Each transcription runs as a job on the Mac: New Draft shows its progress, it keeps going if you refresh or close the page, and the page picks it back up (with a Stop button). Finished transcripts are kept in `~/bas-studio-transcripts` and listed under "Finished on your Mac". After pulling a new version of the helper, run the install script again. Remove it with `bash helper/install.sh --uninstall`. It listens on 127.0.0.1:47321 only and answers only BAS Studio pages. Recordings are kept in `~/bas-studio-meetings`, as with Studio on your own computer. Log: `~/Library/Logs/bas-studio-helper.log`. The first time, Chrome may ask whether Studio may reach devices on your local network: choose Allow. It only works on the Mac where the helper is installed.
 
 ### Grok (xAI) integration — optional
 
@@ -96,6 +96,10 @@ Notes:
 - The Chat tab's "is this a research query" detection is a heuristic (short, no ending punctuation, no conversational lead-in word). It'll misfire occasionally — anything it gets wrong just falls through to a normal chat reply, and the Deep Search toggle always works as an explicit fallback.
 - MoneyBadger's feed URL (`?format=rss`) is Squarespace's standard pattern — if it 404s for any reason, swap it from Manage Sources.
 
+## Hosting
+
+The online Studio runs on the same DigitalOcean droplet as the BAS website. Every push to `main` is built and checked on GitHub (`.github/workflows/droplet.yml`); the droplet picks up the new build within about two minutes and goes back to the old one if the new one doesn't start. The server's setup, and how to change its private settings, are in the website repository under `droplet/`.
+
 ## Setup
 
 1. `npm install`
@@ -103,7 +107,7 @@ Notes:
    - `ANTHROPIC_API_KEY` — your Anthropic key
    - `NEXT_PUBLIC_FIREBASE_*` — from Firebase Console > Project Settings > General (same values your main site uses)
    - `FIREBASE_SERVICE_ACCOUNT_KEY` — Firebase Console > Project Settings > Service Accounts > Generate new private key. Paste the whole JSON as one line.
-   - `BAS_STUDIO_PASSCODE` — the passcode that gates the tool. Required on Vercel: a hosted copy with no passcode stays locked. On your own computer you can leave it out and create one from the lock screen the first time (it is saved in Firestore). New passcodes need at least 10 characters, and the passcode can be changed in Settings but never removed.
+   - `BAS_STUDIO_PASSCODE` — the passcode that gates the tool. Required online: a hosted copy with no passcode stays locked. On your own computer you can leave it out and create one from the lock screen the first time (it is saved in Firestore). New passcodes need at least 10 characters, and the passcode can be changed in Settings but never removed.
    - `SESSION_SECRET` — optional; a long random string that signs sign-in cookies. Without it they're signed with a key derived from the Firebase service account.
    - `OPENAI_API_KEY` — only if using OpenAI's hosted Whisper for transcription (tell me if you'd rather self-host)
 3. `npm run dev` and open `http://localhost:3000`

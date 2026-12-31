@@ -1,12 +1,13 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "fs/promises";
 import os from "os";
 import path from "path";
+import { isHosted } from "./hosted";
 import { transcribeFile } from "./transcribe";
 
 // Each recording gets its own folder, like  meeting-20261024-081500_BLINK_SYNC/
 //   audio.webm  +  transcript.txt
 // The location is MEETINGS_DIR, or ~/bas-studio-meetings. This only works when Studio runs on
-// a computer with a real disk and Whisper installed. Vercel's disk is temporary and has no Whisper.
+// a computer with a real disk and Whisper installed. The online Studio has no Whisper.
 
 export const meetingsDir = () => process.env.MEETINGS_DIR || path.join(os.homedir(), "bas-studio-meetings");
 
@@ -27,9 +28,9 @@ export function makeId(title: string, now = new Date()): string {
 }
 
 export function assertWritable() {
-  if (process.env.VERCEL) {
+  if (isHosted()) {
     throw new Error(
-      "Meeting recording saves to a folder and runs Whisper, so it only works when Studio runs on your own computer (npm run dev), not on the Vercel site.",
+      "Meeting recording saves to a folder and runs Whisper, so it only works when Studio runs on your own computer (npm run dev), not on the online copy.",
     );
   }
 }

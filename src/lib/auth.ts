@@ -65,7 +65,7 @@ export function setSessionCookie() {
  * anyone who knew a /api/ address could read or change data.
  *
  * There is no open state: with no passcode configured, every request is refused until one is
- * created (from the lock screen on your own machine, or from Vercel's environment variables
+ * created (from the lock screen on your own machine, or from the server's settings
  * when hosted). If the passcode can't be read because the database errors, it refuses too.
  */
 export async function requireAuth(): Promise<NextResponse | null> {

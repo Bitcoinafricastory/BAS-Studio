@@ -1,0 +1,71 @@
+# Builds Studio, checks that it starts and that private things stay locked,
+# and only then publishes it. The droplet looks for a new build every two
+# minutes (bas-update, in the website repository). No secrets are needed or used here.
+name: Droplet build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: droplet
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          BUILD_STANDALONE: '1'
+      - run: droplet/pack.sh build.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build
+          path: build.tar.gz
+          retention-days: 3
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+      - run: droplet/test.sh build.tar.gz
+  publish:
+    needs: [build, test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+      - name: Publish for the droplet
+        run: |
+          set -euo pipefail
+          mv build.tar.gz "build-$GITHUB_SHA.tar.gz"
+          echo "$GITHUB_SHA $(sha256sum "build-$GITHUB_SHA.tar.gz" | cut -d' ' -f1)" > latest.txt
+          gh release view droplet >/dev/null 2>&1 || gh release create droplet --prerelease \
+            --title "Droplet builds" --notes "Builds the droplet installs by itself. Don't delete."
+          # The build first, then the pointer to it.
+          gh release upload droplet "build-$GITHUB_SHA.tar.gz" --clobber
+          gh release upload droplet latest.txt --clobber
+          gh release view droplet --json assets --jq '.assets | map(select(.name | startswith("build-"))) | sort_by(.createdAt) | reverse | .[4:][] | .name' |
+            while read -r old; do gh release delete-asset droplet "$old" --yes; done

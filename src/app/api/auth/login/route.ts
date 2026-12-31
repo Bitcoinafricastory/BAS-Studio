@@ -5,7 +5,7 @@ import { safeEqual, setSessionCookie } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 
 // Slows down guessing: 8 wrong tries per address, then a 10 minute pause. This lives in memory,
-// so on Vercel each server instance counts separately. It raises the cost of guessing without
+// so it starts again when Studio restarts. It raises the cost of guessing without
 // being a complete defence, so pick a passcode that isn't a common word.
 const MAX_TRIES = 8;
 const WINDOW_MS = 10 * 60 * 1000;

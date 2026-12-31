@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The droplet runs a self-contained copy, built on GitHub (.github/workflows/droplet.yml).
+  ...(process.env.BUILD_STANDALONE ? { output: "standalone", experimental: { outputFileTracingRoot: import.meta.dirname } } : {}),
   // An internal tool: never embedded in another site, never indexed by search engines.
   async headers() {
     return [

@@ -115,7 +115,7 @@ export default function SettingsPage() {
 
   return (
     <Page width="max-w-xl">
-      <PageHeader title="Settings" description="API keys and access. Manage them here, no Vercel dashboard needed." />
+      <PageHeader title="Settings" description="API keys and access. Manage them here." />
 
       <div className="flex flex-col gap-4">
         {FIELDS.map((field) => {
@@ -226,7 +226,7 @@ export default function SettingsPage() {
         Values entered here are stored in your Firestore <code className="bg-black/50 px-1 py-0.5 rounded">settings</code> collection,
         not in a file on your machine. Studio never sends them to the browser, but your site&apos;s Firestore
         rules must also keep that collection private, or anyone could read it. Keys in{" "}
-        <code className="bg-black/50 px-1 py-0.5 rounded">.env.local</code> or Vercel never touch the database.
+        <code className="bg-black/50 px-1 py-0.5 rounded">.env.local</code> or the server’s settings never touch the database.
         Firebase&apos;s own credentials can&apos;t be managed from here, because this storage depends on them.
       </p>
     </Page>

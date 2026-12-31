@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import path from "path";
 import { listMeetings, readTranscript, saveAndTranscribe, transcribeSaved } from "@/lib/meetings";
 import { requireAuth } from "@/lib/auth";
+import { isHosted } from "@/lib/hosted";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ id, text });
     }
     // local: false on the hosted Studio, which can't save or transcribe recordings.
-    return NextResponse.json({ meetings: await listMeetings(), local: !process.env.VERCEL });
+    return NextResponse.json({ meetings: await listMeetings(), local: !isHosted() });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to load meetings" }, { status: 500 });
   }

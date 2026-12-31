@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BAS Studio helper: lets the online Studio (bas-studio.vercel.app) transcribe on this Mac.
+// BAS Studio helper: lets the online Studio (studio.bitcoinafricastory.com) transcribe on this Mac.
 //
 // The online Studio runs on Vercel, which has no Whisper, refuses uploads over 4.5 MB and is
 // often blocked by YouTube. This small server runs on the Mac instead. Chrome sends the audio
@@ -33,7 +33,7 @@ import path from "node:path";
 
 const execFile = promisify(execFileCb);
 
-const VERSION = 3;
+const VERSION = 4;
 const PORT = Number(process.env.BAS_HELPER_PORT) || 47321;
 const WHISPER = process.env.WHISPER_BIN || "whisper";
 const MODEL = process.env.WHISPER_MODEL || "base";
@@ -44,6 +44,7 @@ const KEEP_JOBS = 30;
 
 // Pages allowed to use the helper: the live Studio, its Vercel previews, and Studio on this Mac.
 const ALLOWED_ORIGINS = [
+  /^https:\/\/studio\.bitcoinafricastory\.com$/,
   /^https:\/\/bas-studio\.vercel\.app$/,
   /^https:\/\/bas-studio-[a-z0-9-]+-bitcoinafricastorys-projects\.vercel\.app$/,
   /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/,

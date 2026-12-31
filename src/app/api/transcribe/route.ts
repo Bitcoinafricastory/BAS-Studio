@@ -6,6 +6,7 @@ import { transcribeFile } from "@/lib/transcribe";
 import { getYoutubeTranscript } from "@/lib/youtube";
 import { getSpaceTranscript } from "@/lib/xspace";
 import { requireAuth } from "@/lib/auth";
+import { isHosted } from "@/lib/hosted";
 import { assertLocalTools, LocalOnlyError } from "@/lib/local-only";
 
 // Every route here reads request-time secrets (Firebase, Anthropic, xAI) or
@@ -22,7 +23,7 @@ export const maxDuration = 300; // local transcription can take a while
 export async function GET() {
   const denied = await requireAuth();
   if (denied) return denied;
-  return NextResponse.json({ local: !process.env.VERCEL });
+  return NextResponse.json({ local: !isHosted() });
 }
 
 export async function POST(req: NextRequest) {

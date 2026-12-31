@@ -1,6 +1,6 @@
 // Talks to the BAS Studio helper (helper/bas-studio-helper.mjs) running on the editor's Mac.
 // The online Studio can't run Whisper, so the browser sends audio or a link straight to the
-// helper on this computer instead of to Vercel. Used only when Studio is the hosted copy.
+// helper on this computer instead of to the server. Used only when Studio is the hosted copy.
 //
 // Each transcription is a job on the Mac. It keeps running if the page is refreshed: the page
 // remembers the job's id and picks it back up, with its progress.
@@ -40,7 +40,7 @@ export interface HelperResult {
 const NOT_RUNNING =
   "Studio couldn’t reach the BAS helper on your Mac, which does the transcribing for the online Studio. " +
   "Use Studio on your Mac with the helper installed (bash helper/install.sh in the BAS-Studio folder). " +
-  "If Chrome asked whether bas-studio.vercel.app may reach devices on your local network, choose Allow.";
+  "If Chrome asked whether Studio may reach devices on your local network, choose Allow.";
 
 const OLD_HELPER = "The BAS helper on your Mac needs updating: run bash helper/install.sh in the BAS-Studio folder.";
 
